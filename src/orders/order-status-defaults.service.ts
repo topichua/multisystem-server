@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { EntityManager, Repository } from "typeorm";
 import {
   ORDER_STATUS_SYSTEM_DEFAULTS,
   OrderStatus,
@@ -14,9 +14,14 @@ export class OrderStatusDefaultsService {
   ) {}
 
   /** Ensures all built-in statuses exist for the workspace (`isSystem: true`). */
-  async ensureSystemStatuses(workspaceId: number): Promise<void> {
+  async ensureSystemStatuses(
+    workspaceId: number,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const orderStatusRepo =
+      manager?.getRepository(OrderStatus) ?? this.orderStatusRepo;
     for (const defaults of ORDER_STATUS_SYSTEM_DEFAULTS) {
-      const existing = await this.orderStatusRepo.findOne({
+      const existing = await orderStatusRepo.findOne({
         where: {
           workspaceId,
           category: defaults.category,
@@ -27,8 +32,8 @@ export class OrderStatusDefaultsService {
         continue;
       }
 
-      await this.orderStatusRepo.save(
-        this.orderStatusRepo.create({
+      await orderStatusRepo.save(
+        orderStatusRepo.create({
           workspaceId,
           name: defaults.name,
           category: defaults.category,
@@ -40,11 +45,11 @@ export class OrderStatusDefaultsService {
       );
     }
 
-    const hasDefault = await this.orderStatusRepo.exist({
+    const hasDefault = await orderStatusRepo.exist({
       where: { workspaceId, isDefault: true },
     });
     if (!hasDefault) {
-      const newStatus = await this.orderStatusRepo.findOne({
+      const newStatus = await orderStatusRepo.findOne({
         where: {
           workspaceId,
           category: ORDER_STATUS_SYSTEM_DEFAULTS[0].category,
@@ -53,7 +58,7 @@ export class OrderStatusDefaultsService {
       });
       if (newStatus) {
         newStatus.isDefault = true;
-        await this.orderStatusRepo.save(newStatus);
+        await orderStatusRepo.save(newStatus);
       }
     }
   }

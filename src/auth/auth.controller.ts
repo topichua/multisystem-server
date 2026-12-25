@@ -79,8 +79,9 @@ export class AuthController {
   @ApiOperation({
     summary: "Start workspace owner registration",
     description:
-      "Creates a pending registration token and sends a confirmation email (best effort). " +
-      "Always returns `confirmUrl` even if email delivery fails. " +
+      "Creates a pending registration token and sends a confirmation email. " +
+      "If the email cannot be sent, responds with 502 and `code: registration_email_not_sent`. " +
+      "`confirmUrl` is returned only outside production. " +
       "Requires company name, owner name, email, mobile phone, and password. " +
       "Workspace and user are created only after POST /auth/register/confirm.",
   })
@@ -97,7 +98,8 @@ export class AuthController {
   @ApiOperation({
     summary: "Confirm workspace owner registration",
     description:
-      "Consumes the raw token from the email link and creates user, workspace (owner), and owner workspace member.",
+      "Consumes the raw token from the email link and creates user, workspace (owner), and owner workspace member. " +
+      "On a link problem responds with 400 and `code`: registration_token_invalid, registration_token_expired, or registration_token_used.",
   })
   @ApiBody({ type: ConfirmRegistrationRequestDto })
   @ApiOkResponse({ type: ConfirmRegistrationResponseDto })

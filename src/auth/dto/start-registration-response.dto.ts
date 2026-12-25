@@ -1,14 +1,14 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 export class StartRegistrationResponseDto {
   @ApiProperty({ example: true })
   success: true;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      "Confirmation URL with the raw token (use the `token` query param). " +
-      "Always returned, including when the confirmation email fails to send.",
+      "Confirmation URL with the raw token (`token` query param). " +
+      "Returned only outside production for local testing.",
     example: "https://app.example.com/register/confirm?token=…",
   })
-  confirmUrl: string;
+  confirmUrl?: string;
 }

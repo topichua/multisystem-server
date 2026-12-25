@@ -60,6 +60,9 @@ export class SendgridService {
     firstName: string;
     companyName: string;
     confirmUrl: string;
+    expiresIn: string;
+    logoUrl: string;
+    supportEmail: string;
   }): Promise<void> {
     const templateId =
       this.config.get<string>("SENDGRID_REGISTRATION_TEMPLATE_ID")?.trim() ||
@@ -70,7 +73,11 @@ export class SendgridService {
       dynamicTemplateData: {
         first_name: params.firstName.trim(),
         company_name: params.companyName.trim(),
+        email: params.to.trim(),
         confirm_url: params.confirmUrl.trim(),
+        expires_in: params.expiresIn.trim(),
+        logo_url: params.logoUrl.trim(),
+        support_email: params.supportEmail.trim(),
       },
     });
   }

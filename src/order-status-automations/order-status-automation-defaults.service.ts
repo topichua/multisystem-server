@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { EntityManager, Repository } from "typeorm";
 import {
   AutomationActionType,
   AutomationOrigin,
@@ -31,14 +31,17 @@ export class OrderStatusAutomationDefaultsService {
 
   async createRecommendedDeliveryAutomations(
     workspaceId: number,
+    manager?: EntityManager,
   ): Promise<void> {
     const completedId = await this.findSystemStatusId(
       workspaceId,
       OrderStatusCategory.completed,
+      manager,
     );
 
     if (completedId != null) {
       await this.createTemplateIfMissing({
+        manager,
         workspaceId,
         templateKey: AUTOMATION_TEMPLATE_KEYS.DELIVERY_DELIVERED_TO_COMPLETED,
         name: "Завершити отримане замовлення",
@@ -56,16 +59,19 @@ export class OrderStatusAutomationDefaultsService {
 
   async createRecommendedPaymentAutomations(
     workspaceId: number,
+    manager?: EntityManager,
   ): Promise<void> {
     const confirmedId = await this.findSystemStatusId(
       workspaceId,
       OrderStatusCategory.confirmed,
+      manager,
     );
     if (confirmedId == null) {
       return;
     }
 
     await this.createTemplateIfMissing({
+      manager,
       workspaceId,
       templateKey: AUTOMATION_TEMPLATE_KEYS.PAYMENT_PAID_TO_CONFIRMED,
       name: "Підтвердити оплачене замовлення",
@@ -83,8 +89,11 @@ export class OrderStatusAutomationDefaultsService {
   private async findSystemStatusId(
     workspaceId: number,
     category: OrderStatusCategory,
+    manager?: EntityManager,
   ): Promise<number | null> {
-    const row = await this.orderStatusRepo.findOne({
+    const orderStatusRepo =
+      manager?.getRepository(OrderStatus) ?? this.orderStatusRepo;
+    const row = await orderStatusRepo.findOne({
       where: { workspaceId, category, isSystem: true },
       order: { sortOrder: "ASC", id: "ASC" },
     });
@@ -92,6 +101,7 @@ export class OrderStatusAutomationDefaultsService {
   }
 
   private async createTemplateIfMissing(input: {
+    manager?: EntityManager;
     workspaceId: number;
     templateKey: string;
     name: string;
@@ -102,7 +112,13 @@ export class OrderStatusAutomationDefaultsService {
     targetOrderStatusId: number;
     isActive: boolean;
   }): Promise<void> {
-    const existing = await this.automationRepo.findOne({
+    const automationRepo =
+      input.manager?.getRepository(OrderStatusAutomation) ??
+      this.automationRepo;
+    const conditionRepo =
+      input.manager?.getRepository(OrderStatusAutomationCondition) ??
+      this.conditionRepo;
+    const existing = await automationRepo.findOne({
       where: {
         workspaceId: input.workspaceId,
         templateKey: input.templateKey,
@@ -112,8 +128,8 @@ export class OrderStatusAutomationDefaultsService {
       return;
     }
 
-    const saved = await this.automationRepo.save(
-      this.automationRepo.create({
+    const saved = await automationRepo.save(
+      automationRepo.create({
         workspaceId: input.workspaceId,
         name: input.name,
         isActive: input.isActive,
@@ -124,9 +140,9 @@ export class OrderStatusAutomationDefaultsService {
       }),
     );
 
-    await this.conditionRepo.save(
+    await conditionRepo.save(
       input.conditions.map((condition, index) =>
-        this.conditionRepo.create({
+        conditionRepo.create({
           automationId: saved.id,
           sourceType: condition.sourceType,
           sourceStatus: condition.sourceStatus,

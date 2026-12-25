@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Inject,
@@ -9,7 +10,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
-import { IsNull, Repository } from "typeorm";
+import { IsNull, LessThan, Repository } from "typeorm";
 import {
   RegistrationToken,
   User,
@@ -19,6 +20,7 @@ import {
   WorkspaceMemberStatus,
   WorkspaceRole,
 } from "../database/entities";
+import { DEFAULT_SUPPORT_EMAIL } from "../sendgrid/sendgrid.constants";
 import { SendgridService } from "../sendgrid/sendgrid.service";
 import { ConversationGroupDefaultsService } from "../conversations/conversation-group-defaults.service";
 import { OrderStatusDefaultsService } from "../orders/order-status-defaults.service";
@@ -26,6 +28,7 @@ import { OrderStatusAutomationDefaultsService } from "../order-status-automation
 import { BillingProvisioningService } from "../billing/billing-provisioning.service";
 import { PERMISSION_KEYS } from "../workspace-access/permissions/permission-keys";
 import { PasswordService } from "../users/crypto/password.service";
+import { REGISTRATION_ERROR_CODES } from "./registration-error-codes";
 import type { ConfirmRegistrationResponseDto } from "./dto/confirm-registration-response.dto";
 import type { StartRegistrationRequestDto } from "./dto/start-registration-request.dto";
 import type { StartRegistrationResponseDto } from "./dto/start-registration-response.dto";
@@ -33,6 +36,7 @@ import { RegistrationTokenCryptoService } from "./registration-token-crypto.serv
 import { InvitationTokenService } from "../users/crypto/invitation-token.service";
 
 const REGISTRATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const REGISTRATION_EXPIRES_LABEL = "24 години";
 
 @Injectable()
 export class RegistrationService {
@@ -62,17 +66,13 @@ export class RegistrationService {
     const phone = this.normalizePhone(dto.phone);
     await this.assertEmailAvailable(email);
 
-    await this.registrationTokenRepo.delete({
-      email,
-      usedAt: IsNull(),
-    });
-
     const rawToken = this.registrationTokenCrypto.generateRawToken();
+    const confirmUrl = this.buildConfirmUrl(rawToken);
     const tokenHash = this.registrationTokenCrypto.hash(rawToken);
     const passwordHash = await this.passwordService.hash(dto.password);
     const expiresAt = new Date(Date.now() + REGISTRATION_TOKEN_TTL_MS);
 
-    await this.registrationTokenRepo.save(
+    const pending = await this.registrationTokenRepo.save(
       this.registrationTokenRepo.create({
         tokenHash,
         email,
@@ -86,23 +86,33 @@ export class RegistrationService {
       }),
     );
 
-    const confirmUrl = this.buildConfirmUrl(rawToken);
-
     try {
-      await this.sendgrid.sendRegistrationConfirmationEmail({
-        to: email,
-        firstName: dto.firstName.trim(),
-        companyName: dto.companyName.trim(),
-        confirmUrl,
-      });
+      await this.sendConfirmationEmail(pending, confirmUrl);
     } catch (e) {
       const err = e instanceof Error ? e.message : String(e);
       this.log.warn(
         `Registration confirmation email failed to=${email}: ${err}`,
       );
+      await this.registrationTokenRepo.delete({ id: pending.id });
+      throw new BadGatewayException({
+        statusCode: 502,
+        error: "Bad Gateway",
+        message: "Failed to send the confirmation email. Try again later.",
+        code: REGISTRATION_ERROR_CODES.EMAIL_NOT_SENT,
+      });
     }
 
-    return { success: true, confirmUrl };
+    // Older links stop working only once the new one has been sent.
+    await this.registrationTokenRepo.delete({
+      email,
+      usedAt: IsNull(),
+      createdAt: LessThan(pending.createdAt),
+    });
+
+    if (!this.isProduction()) {
+      return { success: true, confirmUrl };
+    }
+    return { success: true };
   }
 
   async confirmRegistration(
@@ -118,15 +128,16 @@ export class RegistrationService {
       where: { tokenHash },
     });
     if (!pending) {
-      throw new BadRequestException(
+      throw this.tokenError(
+        REGISTRATION_ERROR_CODES.TOKEN_INVALID,
         "Invalid or expired registration token. Use the raw token from the email link (?token=…), not token_hash from the database.",
       );
     }
     if (pending.usedAt != null) {
-      throw new BadRequestException("Registration token has already been used");
+      throw this.tokenUsedError();
     }
     if (pending.expiresAt.getTime() <= Date.now()) {
-      throw new BadRequestException("Registration token has expired");
+      throw this.tokenExpiredError();
     }
 
     await this.assertEmailAvailable(pending.email);
@@ -139,12 +150,10 @@ export class RegistrationService {
         lock: { mode: "pessimistic_write" },
       });
       if (!locked) {
-        throw new BadRequestException(
-          "Registration token has already been used",
-        );
+        throw this.tokenUsedError();
       }
       if (locked.expiresAt.getTime() <= Date.now()) {
-        throw new BadRequestException("Registration token has expired");
+        throw this.tokenExpiredError();
       }
 
       const userRepo = em.getRepository(User);
@@ -202,23 +211,25 @@ export class RegistrationService {
         }),
       );
 
+      // Part of the same transaction: if any step fails, nothing is created
+      // and the link stays valid for another attempt.
+      await this.conversationGroupDefaults.ensureSystemGroups(workspace.id, em);
+      await this.orderStatusDefaults.ensureSystemStatuses(workspace.id, em);
+      await this.automationDefaults.createRecommendedDeliveryAutomations(
+        workspace.id,
+        em,
+      );
+      await this.automationDefaults.createRecommendedPaymentAutomations(
+        workspace.id,
+        em,
+      );
+      await this.billingProvisioning.ensureForWorkspace(workspace.id, em);
+
       locked.usedAt = now;
       await tokenRepo.save(locked);
 
       return { user, workspace, member, ownerRole };
     });
-
-    await this.conversationGroupDefaults.ensureSystemGroups(
-      result.workspace.id,
-    );
-    await this.orderStatusDefaults.ensureSystemStatuses(result.workspace.id);
-    await this.automationDefaults.createRecommendedDeliveryAutomations(
-      result.workspace.id,
-    );
-    await this.automationDefaults.createRecommendedPaymentAutomations(
-      result.workspace.id,
-    );
-    await this.billingProvisioning.ensureForWorkspace(result.workspace.id);
 
     return {
       user: {
@@ -242,6 +253,56 @@ export class RegistrationService {
         status: result.member.status,
       },
     };
+  }
+
+  private async sendConfirmationEmail(
+    pending: RegistrationToken,
+    confirmUrl: string,
+  ): Promise<void> {
+    if (!this.isProduction() && this.isSendgridDisabled()) {
+      return;
+    }
+    await this.sendgrid.sendRegistrationConfirmationEmail({
+      to: pending.email,
+      firstName: pending.firstName,
+      companyName: pending.companyName,
+      confirmUrl,
+      expiresIn: REGISTRATION_EXPIRES_LABEL,
+      logoUrl: this.resolveLogoUrl(),
+      supportEmail: this.resolveSupportEmail(),
+    });
+  }
+
+  private isProduction(): boolean {
+    return this.config.get<string>("NODE_ENV") === "production";
+  }
+
+  private isSendgridDisabled(): boolean {
+    const enabled = this.config.get<string>("SENDGRID_ENABLED")?.trim();
+    return enabled === "false" || enabled === "0";
+  }
+
+  private tokenUsedError(): BadRequestException {
+    return this.tokenError(
+      REGISTRATION_ERROR_CODES.TOKEN_USED,
+      "Registration token has already been used",
+    );
+  }
+
+  private tokenExpiredError(): BadRequestException {
+    return this.tokenError(
+      REGISTRATION_ERROR_CODES.TOKEN_EXPIRED,
+      "Registration token has expired",
+    );
+  }
+
+  private tokenError(code: string, message: string): BadRequestException {
+    return new BadRequestException({
+      statusCode: 400,
+      error: "Bad Request",
+      message,
+      code,
+    });
   }
 
   private async assertEmailAvailable(email: string): Promise<void> {
@@ -273,10 +334,27 @@ export class RegistrationService {
   }
 
   private buildConfirmUrl(rawToken: string): string {
+    return `${this.resolveAppUrl()}/register/confirm?token=${encodeURIComponent(rawToken)}`;
+  }
+
+  private resolveLogoUrl(): string {
+    return (
+      this.config.get<string>("EMAIL_LOGO_URL")?.trim() ||
+      `${this.resolveAppUrl()}/logos/logo.png`
+    );
+  }
+
+  private resolveSupportEmail(): string {
+    return (
+      this.config.get<string>("SUPPORT_EMAIL")?.trim() || DEFAULT_SUPPORT_EMAIL
+    );
+  }
+
+  private resolveAppUrl(): string {
     const base = this.config.get<string>("APP_URL")?.trim().replace(/\/$/, "");
     if (!base) {
       throw new InternalServerErrorException("APP_URL is not configured");
     }
-    return `${base}/register/confirm?token=${encodeURIComponent(rawToken)}`;
+    return base;
   }
 }

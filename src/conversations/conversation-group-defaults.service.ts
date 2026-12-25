@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { In, Repository } from "typeorm";
+import { EntityManager, In, Repository } from "typeorm";
 import {
   CONVERSATION_GROUP_SYSTEM_DEFAULTS,
   ConversationGroup,
@@ -14,17 +14,22 @@ export class ConversationGroupDefaultsService {
     private readonly groupRepo: Repository<ConversationGroup>,
   ) {}
 
-  async ensureSystemGroups(workspaceId: number): Promise<void> {
+  async ensureSystemGroups(
+    workspaceId: number,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const groupRepo =
+      manager?.getRepository(ConversationGroup) ?? this.groupRepo;
     for (const key of Object.values(ConversationGroupSystemKey)) {
       const defaults = CONVERSATION_GROUP_SYSTEM_DEFAULTS[key];
-      const existing = await this.groupRepo.findOne({
+      const existing = await groupRepo.findOne({
         where: { workspaceId, systemKey: key },
       });
       if (existing) {
         continue;
       }
-      await this.groupRepo.save(
-        this.groupRepo.create({
+      await groupRepo.save(
+        groupRepo.create({
           workspaceId,
           name: defaults.name,
           description: null,
