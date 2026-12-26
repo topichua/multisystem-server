@@ -11,6 +11,7 @@ import {
   User,
   VariantCustomFieldType,
   WorkspaceVariantCustomField,
+  WorkspaceVariantCustomFieldGroup,
   WorkspaceVariantCustomFieldOption,
 } from "../database/entities";
 import { ProductAuthorizationService } from "../workspace-access/product-authorization.service";
@@ -24,6 +25,10 @@ import type {
   VariantCustomFieldUserDto,
   VariantCustomFieldsListResponseDto,
 } from "./dto/variant-custom-field-definition.dto";
+import type {
+  VariantCustomFieldGroupDto,
+  VariantCustomFieldGroupsListResponseDto,
+} from "./dto/variant-custom-field-group.dto";
 import type { VariantCustomFieldOptionDto } from "./dto/variant-custom-field-option.dto";
 import type {
   InstallSystemFieldLibraryGroupRequestDto,
@@ -33,13 +38,15 @@ import type {
   SystemFieldLibraryListResponseDto,
 } from "./dto/system-field-library.dto";
 import {
-  buildSystemFieldLabel,
   findSystemFieldLibraryEntry,
+  findSystemFieldLibraryGroupForKey,
   resolveLibraryEntries,
   SYSTEM_FIELD_LIBRARY_FEATURED_KEYS,
   SYSTEM_FIELD_LIBRARY_GROUPS,
+  type SystemFieldLibraryEntry,
   typeDisplayLabel,
 } from "./system-field-library";
+import { VARIANT_CUSTOM_FIELD_ERROR_CODES } from "./variant-custom-field-error-codes";
 import {
   apiTypeToStorageType,
   normalizeCustomFieldName,
@@ -49,8 +56,13 @@ import {
 } from "./variant-custom-fields.resolve.util";
 import {
   resolveVariantCustomFieldValues,
+  toFieldGroupRef,
   type VariantCustomFieldValueInput,
 } from "./variant-custom-fields.util";
+
+/** First key of the advisory lock that serializes field name and group changes. */
+const FIELD_NAMES_LOCK = 1744200196;
+const FIELD_KEY_MAX_LENGTH = 64;
 
 @Injectable()
 export class VariantCustomFieldsService {
@@ -61,6 +73,8 @@ export class VariantCustomFieldsService {
     private readonly optionRepo: Repository<WorkspaceVariantCustomFieldOption>,
     @InjectRepository(ProductVariantCustomFieldValue)
     private readonly valueRepo: Repository<ProductVariantCustomFieldValue>,
+    @InjectRepository(WorkspaceVariantCustomFieldGroup)
+    private readonly groupRepo: Repository<WorkspaceVariantCustomFieldGroup>,
     private readonly workspaceContext: WorkspaceAccessContextService,
     private readonly productAuthz: ProductAuthorizationService,
   ) {}
@@ -75,6 +89,7 @@ export class VariantCustomFieldsService {
       where: { workspaceId: workspace.id },
       relations: {
         fieldOptions: true,
+        group: true,
         createdByUser: true,
         updatedByUser: true,
       },
@@ -163,7 +178,7 @@ export class VariantCustomFieldsService {
     }
 
     const groupKey = dto.groupKey?.trim().toLowerCase() || null;
-    let group =
+    const group =
       groupKey == null
         ? null
         : SYSTEM_FIELD_LIBRARY_GROUPS.find((g) => g.key === groupKey) ?? null;
@@ -178,25 +193,17 @@ export class VariantCustomFieldsService {
       );
     }
 
-    const displayName = entry.label.trim();
-    const label =
-      group != null
-        ? buildSystemFieldLabel(group.label, displayName)
-        : displayName;
+    const workspace =
+      await this.workspaceContext.requireWorkspaceForOwner(ownerId);
+    await this.productAuthz.requireCharacteristicsManage(
+      ownerId,
+      undefined,
+      workspace.id,
+    );
 
-    const field = await this.createForOwner(ownerId, {
-      key: entry.key,
-      label,
-      displayName,
-      type: entry.type,
-      options:
-        entry.type === VariantCustomFieldType.options
-          ? entry.options
-          : undefined,
-      sortOrder: entry.sortOrder,
-    });
-
-    return { field, groupKey: group?.key ?? null };
+    return this.withFieldNamesLock(workspace.id, (em) =>
+      this.installLibraryEntry(em, workspace.id, ownerId, entry),
+    );
   }
 
   /**
@@ -223,33 +230,52 @@ export class VariantCustomFieldsService {
       workspace.id,
     );
 
-    const existing = await this.fieldRepo.find({
-      where: { workspaceId: workspace.id },
-      select: { id: true, key: true },
-    });
-    const byKey = new Map(existing.map((row) => [row.key, row.id]));
-
     const installed: InstallSystemFieldLibraryResponseDto["field"][] = [];
     const skipped: InstallSystemFieldLibraryGroupResponseDto["skipped"] = [];
 
-    for (const fieldKey of group.fieldKeys) {
-      const existingId = byKey.get(fieldKey);
-      if (existingId != null) {
-        skipped.push({
-          key: fieldKey,
-          workspaceFieldId: existingId,
-          reason: "already_installed",
-        });
-        continue;
-      }
+    await this.withFieldNamesLock(workspace.id, async (em) => {
+      for (const entry of resolveLibraryEntries(group.fieldKeys)) {
+        const sameKey = await em
+          .getRepository(WorkspaceVariantCustomField)
+          .findOne({ where: { workspaceId: workspace.id, key: entry.key } });
+        if (sameKey) {
+          skipped.push({
+            key: entry.key,
+            workspaceFieldId: sameKey.id,
+            reason: "already_installed",
+          });
+          continue;
+        }
 
-      const result = await this.installSystemLibraryFieldForOwner(ownerId, {
-        key: fieldKey,
-        groupKey: group.key,
-      });
-      installed.push(result.field);
-      byKey.set(fieldKey, result.field.id);
-    }
+        const target = await this.findOrCreateLibraryGroup(
+          em,
+          workspace.id,
+          entry.key,
+        );
+        const [sameName] = await this.findFieldsByName(
+          em,
+          workspace.id,
+          target?.id ?? null,
+          entry.label,
+        );
+        if (sameName) {
+          skipped.push({
+            key: entry.key,
+            workspaceFieldId: sameName.id,
+            reason: "name_taken",
+          });
+          continue;
+        }
+
+        const { field } = await this.installLibraryEntry(
+          em,
+          workspace.id,
+          ownerId,
+          entry,
+        );
+        installed.push(field);
+      }
+    });
 
     return {
       groupKey: group.key,
@@ -258,12 +284,95 @@ export class VariantCustomFieldsService {
     };
   }
 
+  async listGroupsForOwner(
+    ownerId: number,
+  ): Promise<VariantCustomFieldGroupsListResponseDto> {
+    await this.productAuthz.requireRead(ownerId);
+    const workspace =
+      await this.workspaceContext.requireWorkspaceForOwner(ownerId);
+    const [groups, fields] = await Promise.all([
+      this.groupRepo.find({
+        where: { workspaceId: workspace.id },
+        order: { id: "ASC" },
+      }),
+      this.fieldRepo.find({
+        where: { workspaceId: workspace.id },
+        select: { id: true, groupId: true },
+      }),
+    ]);
+    const counts = new Map<number, number>();
+    for (const { groupId } of fields) {
+      if (groupId != null) {
+        counts.set(groupId, (counts.get(groupId) ?? 0) + 1);
+      }
+    }
+    return {
+      workspaceId: workspace.id,
+      items: groups.map((group) => ({
+        id: group.id,
+        name: group.name,
+        fieldCount: counts.get(group.id) ?? 0,
+      })),
+    };
+  }
+
+  async createGroupForOwner(
+    ownerId: number,
+    name: string,
+  ): Promise<VariantCustomFieldGroupDto> {
+    const workspaceId = await this.requireManagedWorkspaceId(ownerId);
+    return this.withFieldNamesLock(workspaceId, async (em) => {
+      await this.assertGroupNameFree(em, workspaceId, name);
+      const group = await this.insertGroup(em, workspaceId, name);
+      return { id: group.id, name: group.name, fieldCount: 0 };
+    });
+  }
+
+  async renameGroupForOwner(
+    ownerId: number,
+    groupId: number,
+    name: string,
+  ): Promise<VariantCustomFieldGroupDto> {
+    const workspaceId = await this.requireManagedWorkspaceId(ownerId);
+    return this.withFieldNamesLock(workspaceId, async (em) => {
+      const group = await this.requireGroup(em, workspaceId, groupId);
+      await this.assertGroupNameFree(em, workspaceId, name, group.id);
+      group.name = name.trim();
+      const saved = await em
+        .getRepository(WorkspaceVariantCustomFieldGroup)
+        .save(group);
+      const fieldCount = await em
+        .getRepository(WorkspaceVariantCustomField)
+        .count({ where: { groupId: group.id } });
+      return { id: saved.id, name: saved.name, fieldCount };
+    });
+  }
+
+  async deleteGroupForOwner(ownerId: number, groupId: number): Promise<void> {
+    const workspaceId = await this.requireManagedWorkspaceId(ownerId);
+    await this.withFieldNamesLock(workspaceId, async (em) => {
+      const group = await this.requireGroup(em, workspaceId, groupId);
+      const fieldCount = await em
+        .getRepository(WorkspaceVariantCustomField)
+        .count({ where: { groupId: group.id } });
+      if (fieldCount > 0) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: "Conflict",
+          code: VARIANT_CUSTOM_FIELD_ERROR_CODES.GROUP_NOT_EMPTY,
+          message: `Group "${group.name}" still has fields (archived ones count too); move or delete them first`,
+        });
+      }
+      await em.getRepository(WorkspaceVariantCustomFieldGroup).remove(group);
+    });
+  }
+
   async listDefinitionsForWorkspace(
     workspaceId: number,
   ): Promise<WorkspaceVariantCustomField[]> {
     const rows = await this.fieldRepo.find({
       where: { workspaceId, archivedAt: IsNull() },
-      relations: { fieldOptions: true },
+      relations: { fieldOptions: true, group: true },
       order: { sortOrder: "ASC", id: "ASC" },
     });
     for (const row of rows) {
@@ -318,32 +427,9 @@ export class VariantCustomFieldsService {
     );
     this.validateOptionsForType(dto.type, dto.options);
 
-    const existing = await this.fieldRepo.findOne({
-      where: { workspaceId: workspace.id, key: dto.key },
-    });
-    if (existing) {
-      throw new ConflictException(
-        `Custom field with key "${dto.key}" already exists in this workspace`,
-      );
-    }
-
-    const row = await this.fieldRepo.save(
-      this.fieldRepo.create({
-        workspaceId: workspace.id,
-        key: dto.key,
-        label: dto.label,
-        displayName: dto.displayName?.trim() || null,
-        type: dto.type,
-        sortOrder: dto.sortOrder ?? 0,
-        archivedAt: null,
-        createdByUserId: ownerId,
-        updatedByUserId: ownerId,
-      }),
+    return this.withFieldNamesLock(workspace.id, (em) =>
+      this.insertField(em, workspace.id, ownerId, dto),
     );
-    if (dto.type === VariantCustomFieldType.options && dto.options?.length) {
-      await this.insertOptionLabels(row.id, dto.options);
-    }
-    return this.toDto(await this.requireFieldWithOptions(row.id));
   }
 
   async updateForOwner(
@@ -358,28 +444,9 @@ export class VariantCustomFieldsService {
       row.workspaceId,
     );
 
-    if (dto.label !== undefined) {
-      row.label = dto.label;
-    }
-    if (dto.displayName !== undefined) {
-      row.displayName =
-        dto.displayName == null ? null : dto.displayName.trim() || null;
-    }
-    if (dto.sortOrder !== undefined) {
-      row.sortOrder = dto.sortOrder;
-    }
-    if (dto.options !== undefined) {
-      if (row.type !== VariantCustomFieldType.options) {
-        throw new BadRequestException(
-          "options can only be updated on fields with type options",
-        );
-      }
-      await this.syncOptionLabels(row.id, dto.options);
-    }
-
-    row.updatedByUserId = ownerId;
-    const saved = await this.fieldRepo.save(row);
-    return this.toDto(await this.requireFieldWithOptions(saved.id));
+    return this.withFieldNamesLock(row.workspaceId, (em) =>
+      this.applyFieldUpdate(em, row.workspaceId, row.id, ownerId, dto),
+    );
   }
 
   async deleteForOwner(ownerId: number, fieldId: number): Promise<void> {
@@ -652,6 +719,7 @@ export class VariantCustomFieldsService {
         key: field.key,
         label: field.label,
         displayName: field.displayName?.trim() || null,
+        group: toFieldGroupRef(field),
         type: field.type,
         archivedAt: field.archivedAt?.toISOString() ?? null,
         totalProducts,
@@ -679,6 +747,7 @@ export class VariantCustomFieldsService {
       key: field.key,
       label: field.label,
       displayName: field.displayName?.trim() || null,
+      group: toFieldGroupRef(field),
       type: field.type,
       archivedAt: field.archivedAt?.toISOString() ?? null,
       totalProducts,
@@ -919,21 +988,31 @@ export class VariantCustomFieldsService {
       );
     }
 
-    const key = normalizeCustomFieldName(name);
-    if (!key) {
-      throw new BadRequestException("field.name must not be empty");
-    }
+    const type = apiTypeToStorageType(apiType);
+    const groupId = ref.groupId ?? null;
 
-    const existing = await fieldRepo.findOne({
-      where: { workspaceId, key },
-    });
-    if (existing) {
-      const expectedType = apiTypeToStorageType(apiType);
-      if (existing.type !== expectedType) {
+    const reuse = async (manager: EntityManager) => {
+      const matches = await this.findFieldsByName(
+        manager,
+        workspaceId,
+        groupId,
+        name,
+      );
+      if (matches.length === 0) {
+        return null;
+      }
+      // Older workspaces may have several fields with one name.
+      const sameType = matches.filter((field) => field.type === type);
+      if (sameType.length === 0) {
         throw new BadRequestException(
           `Custom field "${name}" already exists with a different type`,
         );
       }
+      return sameType.find((field) => field.archivedAt == null) ?? sameType[0];
+    };
+
+    const existing = await reuse(em ?? fieldRepo.manager);
+    if (existing) {
       return existing;
     }
 
@@ -943,21 +1022,35 @@ export class VariantCustomFieldsService {
       workspaceId,
     );
 
-    const storageType = apiTypeToStorageType(apiType);
-    const created = await fieldRepo.save(
-      fieldRepo.create({
-        workspaceId,
-        key,
-        label: name,
-        displayName: null,
-        type: storageType,
-        sortOrder: await this.nextFieldSortOrder(workspaceId, fieldRepo),
-        archivedAt: null,
-        createdByUserId: ownerId,
-        updatedByUserId: ownerId,
-      }),
+    return this.withFieldNamesLock(
+      workspaceId,
+      async (manager) => {
+        // Another request may have created it while this one waited.
+        const created = await reuse(manager);
+        if (created) {
+          return created;
+        }
+        if (groupId != null) {
+          await this.requireGroup(manager, workspaceId, groupId);
+        }
+        const repo = manager.getRepository(WorkspaceVariantCustomField);
+        return repo.save(
+          repo.create({
+            workspaceId,
+            key: await this.nextFreeFieldKey(repo, workspaceId, name),
+            label: name,
+            groupId,
+            displayName: null,
+            type,
+            sortOrder: await this.nextFieldSortOrder(workspaceId, repo),
+            archivedAt: null,
+            createdByUserId: ownerId,
+            updatedByUserId: ownerId,
+          }),
+        );
+      },
+      em,
     );
-    return created;
   }
 
   private async resolveOptionFromPayload(
@@ -1010,6 +1103,289 @@ export class VariantCustomFieldsService {
     );
   }
 
+  /** Runs name and group changes of one workspace one at a time, in a transaction. */
+  private withFieldNamesLock<T>(
+    workspaceId: number,
+    run: (em: EntityManager) => Promise<T>,
+    em?: EntityManager,
+  ): Promise<T> {
+    const locked = async (manager: EntityManager) => {
+      await manager.query("SELECT pg_advisory_xact_lock($1, $2)", [
+        FIELD_NAMES_LOCK,
+        workspaceId,
+      ]);
+      return run(manager);
+    };
+    return em ? locked(em) : this.fieldRepo.manager.transaction(locked);
+  }
+
+  private async requireManagedWorkspaceId(ownerId: number): Promise<number> {
+    const workspace =
+      await this.workspaceContext.requireWorkspaceForOwner(ownerId);
+    await this.productAuthz.requireCharacteristicsManage(
+      ownerId,
+      undefined,
+      workspace.id,
+    );
+    return workspace.id;
+  }
+
+  private async insertField(
+    em: EntityManager,
+    workspaceId: number,
+    ownerId: number,
+    dto: CreateVariantCustomFieldDto,
+  ): Promise<VariantCustomFieldDefinitionDto> {
+    const fieldRepo = em.getRepository(WorkspaceVariantCustomField);
+    const existing = await fieldRepo.findOne({
+      where: { workspaceId, key: dto.key },
+    });
+    if (existing) {
+      throw new ConflictException(
+        `Custom field with key "${dto.key}" already exists in this workspace`,
+      );
+    }
+    const groupId = dto.groupId ?? null;
+    const group =
+      groupId == null
+        ? null
+        : await this.requireGroup(em, workspaceId, groupId);
+    await this.assertFieldNameFree(em, workspaceId, group, dto.label);
+
+    const row = await fieldRepo.save(
+      fieldRepo.create({
+        workspaceId,
+        key: dto.key,
+        label: dto.label,
+        groupId,
+        displayName: dto.displayName?.trim() || null,
+        type: dto.type,
+        sortOrder: dto.sortOrder ?? 0,
+        archivedAt: null,
+        createdByUserId: ownerId,
+        updatedByUserId: ownerId,
+      }),
+    );
+    if (dto.type === VariantCustomFieldType.options && dto.options?.length) {
+      await this.insertOptionLabels(row.id, dto.options, em);
+    }
+    return this.toDto(await this.requireFieldWithOptions(row.id, em));
+  }
+
+  private async applyFieldUpdate(
+    em: EntityManager,
+    workspaceId: number,
+    fieldId: number,
+    ownerId: number,
+    dto: UpdateVariantCustomFieldDto,
+  ): Promise<VariantCustomFieldDefinitionDto> {
+    const fieldRepo = em.getRepository(WorkspaceVariantCustomField);
+    const row = await fieldRepo.findOne({ where: { id: fieldId } });
+    if (!row) {
+      throw new NotFoundException("Custom field not found");
+    }
+
+    const label = dto.label ?? row.label;
+    const groupId = dto.groupId === undefined ? row.groupId : dto.groupId;
+    // Unrelated edits must still work for duplicates that existed before this rule.
+    if (
+      groupId !== row.groupId ||
+      normalizeCustomFieldName(label) !== normalizeCustomFieldName(row.label)
+    ) {
+      const group =
+        groupId == null
+          ? null
+          : await this.requireGroup(em, workspaceId, groupId);
+      await this.assertFieldNameFree(em, workspaceId, group, label, row.id);
+    }
+    row.label = label;
+    row.groupId = groupId;
+
+    if (dto.displayName !== undefined) {
+      row.displayName =
+        dto.displayName == null ? null : dto.displayName.trim() || null;
+    }
+    if (dto.sortOrder !== undefined) {
+      row.sortOrder = dto.sortOrder;
+    }
+    if (dto.options !== undefined) {
+      if (row.type !== VariantCustomFieldType.options) {
+        throw new BadRequestException(
+          "options can only be updated on fields with type options",
+        );
+      }
+      await this.syncOptionLabels(row.id, dto.options, em);
+    }
+
+    row.updatedByUserId = ownerId;
+    const saved = await fieldRepo.save(row);
+    return this.toDto(await this.requireFieldWithOptions(saved.id, em));
+  }
+
+  private async installLibraryEntry(
+    em: EntityManager,
+    workspaceId: number,
+    ownerId: number,
+    entry: SystemFieldLibraryEntry,
+  ): Promise<InstallSystemFieldLibraryResponseDto> {
+    const group = await this.findOrCreateLibraryGroup(
+      em,
+      workspaceId,
+      entry.key,
+    );
+    const field = await this.insertField(em, workspaceId, ownerId, {
+      key: entry.key,
+      label: entry.label.trim(),
+      groupId: group?.id ?? null,
+      type: entry.type,
+      options:
+        entry.type === VariantCustomFieldType.options
+          ? entry.options
+          : undefined,
+      sortOrder: entry.sortOrder,
+    });
+    return {
+      field,
+      groupKey: findSystemFieldLibraryGroupForKey(entry.key)?.key ?? null,
+    };
+  }
+
+  /** Workspace group for a library field; null for fields shared by several groups. */
+  private async findOrCreateLibraryGroup(
+    em: EntityManager,
+    workspaceId: number,
+    fieldKey: string,
+  ): Promise<WorkspaceVariantCustomFieldGroup | null> {
+    const libraryGroup = findSystemFieldLibraryGroupForKey(fieldKey);
+    if (!libraryGroup) {
+      return null;
+    }
+    return (
+      (await this.findGroupByName(em, workspaceId, libraryGroup.label)) ??
+      (await this.insertGroup(em, workspaceId, libraryGroup.label))
+    );
+  }
+
+  private insertGroup(
+    em: EntityManager,
+    workspaceId: number,
+    name: string,
+  ): Promise<WorkspaceVariantCustomFieldGroup> {
+    const groupRepo = em.getRepository(WorkspaceVariantCustomFieldGroup);
+    return groupRepo.save(groupRepo.create({ workspaceId, name: name.trim() }));
+  }
+
+  private async requireGroup(
+    em: EntityManager,
+    workspaceId: number,
+    groupId: number,
+  ): Promise<WorkspaceVariantCustomFieldGroup> {
+    const group = await em
+      .getRepository(WorkspaceVariantCustomFieldGroup)
+      .findOne({ where: { id: groupId, workspaceId } });
+    if (!group) {
+      throw new NotFoundException({
+        statusCode: 404,
+        error: "Not Found",
+        code: VARIANT_CUSTOM_FIELD_ERROR_CODES.GROUP_NOT_FOUND,
+        message: "Field group not found",
+      });
+    }
+    return group;
+  }
+
+  private async findGroupByName(
+    em: EntityManager,
+    workspaceId: number,
+    name: string,
+  ): Promise<WorkspaceVariantCustomFieldGroup | undefined> {
+    const groups = await em
+      .getRepository(WorkspaceVariantCustomFieldGroup)
+      .find({ where: { workspaceId } });
+    const normalized = normalizeCustomFieldName(name);
+    return groups.find((g) => normalizeCustomFieldName(g.name) === normalized);
+  }
+
+  private async assertGroupNameFree(
+    em: EntityManager,
+    workspaceId: number,
+    name: string,
+    exceptGroupId?: number,
+  ): Promise<void> {
+    const existing = await this.findGroupByName(em, workspaceId, name);
+    if (existing && existing.id !== exceptGroupId) {
+      throw new ConflictException({
+        statusCode: 409,
+        error: "Conflict",
+        code: VARIANT_CUSTOM_FIELD_ERROR_CODES.GROUP_NAME_TAKEN,
+        message: `Field group "${existing.name}" already exists`,
+      });
+    }
+  }
+
+  /** Includes archived fields: they keep their names and can be restored. */
+  private async findFieldsByName(
+    em: EntityManager,
+    workspaceId: number,
+    groupId: number | null,
+    name: string,
+  ): Promise<WorkspaceVariantCustomField[]> {
+    // Compared here, not in SQL: lower() skips Cyrillic in some database locales.
+    const fields = await em.getRepository(WorkspaceVariantCustomField).find({
+      where: { workspaceId, groupId: groupId ?? IsNull() },
+      order: { id: "ASC" },
+    });
+    const normalized = normalizeCustomFieldName(name);
+    return fields.filter(
+      (field) => normalizeCustomFieldName(field.label) === normalized,
+    );
+  }
+
+  private async assertFieldNameFree(
+    em: EntityManager,
+    workspaceId: number,
+    group: WorkspaceVariantCustomFieldGroup | null,
+    name: string,
+    exceptFieldId?: number,
+  ): Promise<void> {
+    const matches = await this.findFieldsByName(
+      em,
+      workspaceId,
+      group?.id ?? null,
+      name,
+    );
+    const existing = matches.find((field) => field.id !== exceptFieldId);
+    if (existing) {
+      const place = group ? `in group "${group.name}"` : "without a group";
+      throw new ConflictException({
+        statusCode: 409,
+        error: "Conflict",
+        code: VARIANT_CUSTOM_FIELD_ERROR_CODES.FIELD_NAME_TAKEN,
+        message: `${existing.archivedAt ? "An archived field" : "A field"} named "${existing.label}" already exists ${place}`,
+      });
+    }
+  }
+
+  /** Key from the name, with `_2`, `_3`… when another field already has it. */
+  private async nextFreeFieldKey(
+    fieldRepo: Repository<WorkspaceVariantCustomField>,
+    workspaceId: number,
+    name: string,
+  ): Promise<string> {
+    const rows = await fieldRepo.find({
+      where: { workspaceId },
+      select: { id: true, key: true },
+    });
+    const taken = new Set(rows.map((row) => row.key));
+    const base = normalizeCustomFieldName(name);
+    let key = base.slice(0, FIELD_KEY_MAX_LENGTH);
+    for (let n = 2; taken.has(key); n++) {
+      const suffix = `_${n}`;
+      key = base.slice(0, FIELD_KEY_MAX_LENGTH - suffix.length) + suffix;
+    }
+    return key;
+  }
+
   private async nextFieldSortOrder(
     workspaceId: number,
     fieldRepo: Repository<WorkspaceVariantCustomField>,
@@ -1020,11 +1396,16 @@ export class VariantCustomFieldsService {
 
   private async requireFieldWithOptions(
     fieldId: number,
+    em?: EntityManager,
   ): Promise<WorkspaceVariantCustomField> {
-    const row = await this.fieldRepo.findOne({
+    const fieldRepo = em
+      ? em.getRepository(WorkspaceVariantCustomField)
+      : this.fieldRepo;
+    const row = await fieldRepo.findOne({
       where: { id: fieldId },
       relations: {
         fieldOptions: true,
+        group: true,
         createdByUser: true,
         updatedByUser: true,
       },
@@ -1075,8 +1456,9 @@ export class VariantCustomFieldsService {
   private async syncOptionLabels(
     fieldId: number,
     labels: string[],
+    em?: EntityManager,
   ): Promise<void> {
-    await this.insertOptionLabels(fieldId, labels);
+    await this.insertOptionLabels(fieldId, labels, em);
   }
 
   private async listOptionLabelsForField(
@@ -1112,7 +1494,10 @@ export class VariantCustomFieldsService {
   ): Promise<WorkspaceVariantCustomField> {
     const workspace =
       await this.workspaceContext.requireWorkspaceForOwner(ownerId);
-    const row = await this.fieldRepo.findOne({ where: { id: fieldId } });
+    const row = await this.fieldRepo.findOne({
+      where: { id: fieldId },
+      relations: { group: true },
+    });
     if (!row || row.workspaceId !== workspace.id) {
       throw new NotFoundException("Custom field not found");
     }
@@ -1177,6 +1562,7 @@ export class VariantCustomFieldsService {
       key: row.key,
       label: row.label,
       displayName: row.displayName?.trim() || null,
+      group: toFieldGroupRef(row),
       type: row.type,
       ...(row.type === VariantCustomFieldType.options && options.length
         ? { options }

@@ -39,4 +39,15 @@ export class VariantCustomFieldRefDto {
   @ValidateIf((o: VariantCustomFieldRefDto) => o.id == null)
   @IsEnum(VariantCustomFieldApiType)
   type?: VariantCustomFieldApiType;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    description: "Only with `name`: group of the field to find or create. Omit or null → no group.",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  groupId?: number | null;
 }

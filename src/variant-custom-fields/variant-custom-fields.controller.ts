@@ -29,6 +29,11 @@ import {
   UpdateVariantCustomFieldDto,
 } from "./dto/variant-custom-field-request.dto";
 import {
+  VariantCustomFieldGroupDto,
+  VariantCustomFieldGroupRequestDto,
+  VariantCustomFieldGroupsListResponseDto,
+} from "./dto/variant-custom-field-group.dto";
+import {
   VariantCustomFieldOptionDto,
   VariantCustomFieldOptionRequestDto,
 } from "./dto/variant-custom-field-option.dto";
@@ -88,7 +93,8 @@ export class VariantCustomFieldsController {
   @ApiOperation({
     summary: "Install a system library field into the workspace",
     description:
-      "Creates the characteristic (and default options) from the system library. " +
+      "Creates the characteristic (and default options) from the system library, " +
+      "in the workspace group of its category. Fields shared by several categories (`color`) get no group. " +
       "Conflicts if the workspace already has the same `key`. " +
       "To install a full category, use POST …/library/install-group.",
   })
@@ -108,7 +114,7 @@ export class VariantCustomFieldsController {
     summary: "Install all fields from a system library group",
     description:
       "Installs every field in the category (e.g. `jewelry`, `food`). " +
-      "Keys that already exist in the workspace are skipped and listed in `skipped`.",
+      "Keys and names that already exist in the workspace are skipped and listed in `skipped`.",
   })
   @ApiCreatedResponse({ type: InstallSystemFieldLibraryGroupResponseDto })
   installLibraryGroup(
@@ -119,6 +125,61 @@ export class VariantCustomFieldsController {
       this.requireOwnerId(req),
       dto,
     );
+  }
+
+  @Get("groups")
+  @ApiOperation({ summary: "List field groups of the workspace" })
+  @ApiOkResponse({ type: VariantCustomFieldGroupsListResponseDto })
+  listGroups(
+    @Req() req: { user?: AuthUser },
+  ): Promise<VariantCustomFieldGroupsListResponseDto> {
+    return this.fields.listGroupsForOwner(this.requireOwnerId(req));
+  }
+
+  @Post("groups")
+  @ApiOperation({
+    summary: "Create a field group",
+    description: "409 with `code: field_group_name_taken` for a duplicate.",
+  })
+  @ApiCreatedResponse({ type: VariantCustomFieldGroupDto })
+  createGroup(
+    @Req() req: { user?: AuthUser },
+    @Body() dto: VariantCustomFieldGroupRequestDto,
+  ): Promise<VariantCustomFieldGroupDto> {
+    return this.fields.createGroupForOwner(this.requireOwnerId(req), dto.name);
+  }
+
+  @Patch("groups/:groupId")
+  @ApiOperation({
+    summary: "Rename a field group",
+    description: "409 with `code: field_group_name_taken` for a duplicate.",
+  })
+  @ApiOkResponse({ type: VariantCustomFieldGroupDto })
+  renameGroup(
+    @Req() req: { user?: AuthUser },
+    @Param("groupId", ParseIntPipe) groupId: number,
+    @Body() dto: VariantCustomFieldGroupRequestDto,
+  ): Promise<VariantCustomFieldGroupDto> {
+    return this.fields.renameGroupForOwner(
+      this.requireOwnerId(req),
+      groupId,
+      dto.name,
+    );
+  }
+
+  @Delete("groups/:groupId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse()
+  @ApiOperation({
+    summary: "Delete an empty field group",
+    description:
+      "409 with `code: field_group_not_empty` while the group has fields, including archived ones.",
+  })
+  deleteGroup(
+    @Req() req: { user?: AuthUser },
+    @Param("groupId", ParseIntPipe) groupId: number,
+  ): Promise<void> {
+    return this.fields.deleteGroupForOwner(this.requireOwnerId(req), groupId);
   }
 
   @Get(":id")
@@ -138,6 +199,11 @@ export class VariantCustomFieldsController {
   }
 
   @Post()
+  @ApiOperation({
+    summary: "Create a custom field",
+    description:
+      "409 with `code: field_name_taken` when the group (or the fields without a group) already has this name.",
+  })
   @ApiCreatedResponse({ type: VariantCustomFieldDefinitionDto })
   create(
     @Req() req: { user?: AuthUser },
@@ -147,6 +213,11 @@ export class VariantCustomFieldsController {
   }
 
   @Patch(":id")
+  @ApiOperation({
+    summary: "Update a custom field or move it to another group",
+    description:
+      "409 with `code: field_name_taken` when the target group already has this name.",
+  })
   @ApiOkResponse({ type: VariantCustomFieldDefinitionDto })
   update(
     @Req() req: { user?: AuthUser },

@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { VariantCustomFieldType } from "../../database/entities/variant-custom-field-type.enum";
+import { VariantCustomFieldGroupRefDto } from "./variant-custom-field-group.dto";
 import { VariantCustomFieldOptionDto } from "./variant-custom-field-option.dto";
 
 export class VariantCustomFieldUserDto {
@@ -31,15 +32,21 @@ export class VariantCustomFieldDefinitionDto {
 
   @ApiProperty({
     description:
-      "System / full name (`{group.label}:{field.name}`, e.g. `Взуття:Розмір`). Prefer `displayName` in UI.",
+      "Plain name (e.g. `Розмір`), unique within the group. The group is in `group`.",
   })
   label!: string;
 
   @ApiPropertyOptional({
+    type: VariantCustomFieldGroupRefDto,
+    nullable: true,
+    description: "Field group; null when the field has no group.",
+  })
+  group!: VariantCustomFieldGroupRefDto | null;
+
+  @ApiPropertyOptional({
     nullable: true,
     description:
-      "Optional short UI name (`field.name`, e.g. `Розмір` when `label` is `Взуття:Розмір`). " +
-      "Omit or null → clients should show `label`.",
+      "Optional name for the online store. Null → clients should show `label`.",
     example: "Розмір",
   })
   displayName!: string | null;

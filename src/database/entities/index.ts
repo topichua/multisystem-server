@@ -102,6 +102,7 @@ export { ProductVariantCustomFieldValue } from "./product-variant-custom-field-v
 export { UploadMedia } from "./upload-media.entity";
 export { VariantCustomFieldType } from "./variant-custom-field-type.enum";
 export { WorkspaceVariantCustomField } from "./workspace-variant-custom-field.entity";
+export { WorkspaceVariantCustomFieldGroup } from "./workspace-variant-custom-field-group.entity";
 export { WorkspaceVariantCustomFieldOption } from "./workspace-variant-custom-field-option.entity";
 export { RegistrationToken } from "./registration-token.entity";
 export { PasswordResetToken } from "./password-reset-token.entity";

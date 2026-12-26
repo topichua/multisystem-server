@@ -4,6 +4,7 @@ import {
   normalizeCustomFieldName,
   normalizeCustomFieldOptionValue,
 } from "../variant-custom-fields/variant-custom-fields.resolve.util";
+import { qualifyFieldName } from "../variant-custom-fields/variant-custom-fields.util";
 
 export type ExtractionFieldCatalogEntry = {
   id: number;
@@ -60,10 +61,11 @@ export function buildExtractionFieldCatalog(
       }
     }
 
+    const label = qualifyFieldName(field, field.label);
     const entry: ExtractionFieldCatalogEntry = {
       id: field.id,
       key: field.key,
-      label: field.label,
+      label,
       type: field.type,
       optionsById,
       optionsByStrictKey,
@@ -72,7 +74,7 @@ export function buildExtractionFieldCatalog(
     fieldsById.set(field.id, entry);
     fieldsByKey.set(field.key, entry);
 
-    const labelKey = normalizeCustomFieldName(field.label);
+    const labelKey = normalizeCustomFieldName(label);
     if (labelKey && !fieldIdByNormalizedLabel.has(labelKey)) {
       fieldIdByNormalizedLabel.set(labelKey, field.id);
     }

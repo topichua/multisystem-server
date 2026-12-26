@@ -14,8 +14,7 @@ export type SystemFieldLibraryEntry = {
   /** Stable install key (= workspace field `key` after install). */
   key: string;
   /**
-   * Short UI name stored as workspace `displayName`
-   * (e.g. `Розмір` — shown inside category without tautology).
+   * Plain name stored as workspace `label` (e.g. `Розмір`).
    */
   label: string;
   type: VariantCustomFieldType;
@@ -415,22 +414,6 @@ export function typeDisplayLabel(type: VariantCustomFieldType): string {
   return type === VariantCustomFieldType.options ? "список" : "текст";
 }
 
-/**
- * System field name: `{group.label}:{field.name}`
- * e.g. group «Взуття» + field «Розмір» → `Взуття:Розмір`.
- * `displayName` is stored separately as `field.name` only.
- */
-export function buildSystemFieldLabel(
-  groupLabel: string,
-  fieldName: string,
-): string {
-  const group = groupLabel.trim();
-  const name = fieldName.trim();
-  if (!name) return group;
-  if (!group) return name;
-  return `${group}:${name}`;
-}
-
 export function listSystemFieldLibraryFlat(): SystemFieldLibraryEntry[] {
   return Object.values(SYSTEM_FIELD_LIBRARY_BY_KEY);
 }
@@ -442,16 +425,15 @@ export function findSystemFieldLibraryEntry(
   return SYSTEM_FIELD_LIBRARY_BY_KEY[normalized];
 }
 
+/** The field's only group. Fields shared by several groups (`color`) have none. */
 export function findSystemFieldLibraryGroupForKey(
   fieldKey: string,
 ): SystemFieldLibraryGroupDef | undefined {
   const normalized = fieldKey.trim().toLowerCase();
-  if (SYSTEM_FIELD_LIBRARY_FEATURED_KEYS.includes(normalized)) {
-    return undefined;
-  }
-  return SYSTEM_FIELD_LIBRARY_GROUPS.find((g) =>
+  const groups = SYSTEM_FIELD_LIBRARY_GROUPS.filter((g) =>
     g.fieldKeys.includes(normalized),
   );
+  return groups.length === 1 ? groups[0] : undefined;
 }
 
 export function resolveLibraryEntries(

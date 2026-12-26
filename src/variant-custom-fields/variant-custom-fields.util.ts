@@ -26,14 +26,28 @@ export type VariantCustomFieldValueInput = {
 export type VariantCustomFieldValueDto = {
   fieldId: number;
   key: string;
-  /** System / full name (`{group.label}:{field.name}`, e.g. `Взуття:Розмір`). */
+  /** Plain name (e.g. `Розмір`). */
   label: string;
-  /** Short UI name when set; otherwise null — use `label`. */
+  /** Optional name for the online store; null — use `label`. */
   displayName: string | null;
+  group: { id: number; name: string } | null;
   type: VariantCustomFieldType;
   value: string;
   order: number;
 };
+
+type FieldWithGroup = Pick<WorkspaceVariantCustomField, "group">;
+
+export function toFieldGroupRef(
+  def: FieldWithGroup,
+): { id: number; name: string } | null {
+  return def.group ? { id: def.group.id, name: def.group.name } : null;
+}
+
+/** Name that stays clear outside its group, e.g. `Взуття:Розмір`. */
+export function qualifyFieldName(def: FieldWithGroup, name: string): string {
+  return def.group ? `${def.group.name}:${name}` : name;
+}
 
 export type VariantWithCustomFieldValues = {
   customFieldValues?: ProductVariantCustomFieldValue[];
@@ -68,6 +82,7 @@ export function serializeVariantCustomFields(
       key: def.key,
       label: def.label,
       displayName: def.displayName?.trim() || null,
+      group: toFieldGroupRef(def),
       type: def.type,
       value: row.value.trim(),
       order: row.sortOrder,

@@ -3,6 +3,7 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import {
   ProductVariantCustomFieldValue,
   WorkspaceVariantCustomField,
+  WorkspaceVariantCustomFieldGroup,
   WorkspaceVariantCustomFieldOption,
 } from "../database/entities";
 import { VariantCustomFieldsController } from "./variant-custom-fields.controller";
@@ -12,6 +13,7 @@ import { VariantCustomFieldsService } from "./variant-custom-fields.service";
   imports: [
     TypeOrmModule.forFeature([
       WorkspaceVariantCustomField,
+      WorkspaceVariantCustomFieldGroup,
       WorkspaceVariantCustomFieldOption,
       ProductVariantCustomFieldValue,
     ]),

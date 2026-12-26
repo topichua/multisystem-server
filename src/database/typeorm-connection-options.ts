@@ -190,6 +190,7 @@ import { ConversationMessageSocialMediaId1744200000192 } from "./migrations/1744
 import { ConversationExternalIdNullable1744200000193 } from "./migrations/1744200000193-ConversationExternalIdNullable";
 import { ConversationMessageCommentId1744200000194 } from "./migrations/1744200000194-ConversationMessageCommentId";
 import { RegistrationTokenPhone1744200000195 } from "./migrations/1744200000195-RegistrationTokenPhone";
+import { VariantCustomFieldGroups1744200000196 } from "./migrations/1744200000196-VariantCustomFieldGroups";
 import { TelegramUsers1744200000077 } from "./migrations/1744200000077-TelegramUsers";
 import {
   Client,
@@ -225,6 +226,7 @@ import {
   UploadMedia,
   WorkspaceExportJob,
   WorkspaceVariantCustomField,
+  WorkspaceVariantCustomFieldGroup,
   WorkspaceVariantCustomFieldOption,
   TelegramIntegration,
   TelegramIntegrationLock,
@@ -348,6 +350,7 @@ const entities = [
   ProductSuggestion,
   UploadMedia,
   WorkspaceVariantCustomField,
+  WorkspaceVariantCustomFieldGroup,
   WorkspaceVariantCustomFieldOption,
   WorkspaceTemplate,
   OrderStatus,
@@ -612,6 +615,7 @@ export function getDataSourceOptions(env: DatabaseEnv): DataSourceOptions {
       ConversationExternalIdNullable1744200000193,
       ConversationMessageCommentId1744200000194,
       RegistrationTokenPhone1744200000195,
+      VariantCustomFieldGroups1744200000196,
     ],
   };
 }

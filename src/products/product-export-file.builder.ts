@@ -5,6 +5,7 @@ import type { VariantStockDto } from "../inventory/dto/stock-response.dto";
 import { presentProductStockFields } from "../inventory/inventory-quantity.util";
 import {
   buildVariantTitleFromFields,
+  qualifyFieldName,
   serializeVariantCustomFields,
 } from "../variant-custom-fields/variant-custom-fields.util";
 import { pickMainMediaUrl } from "./product-media.util";
@@ -73,8 +74,32 @@ export function buildCharacteristicColumns(
     .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
 }
 
-function characteristicHeader(def: WorkspaceVariantCustomField): string {
-  return (def.displayName?.trim() || def.label?.trim() || def.key).trim();
+/** One distinct header per column; the group name is added when there is one. */
+export function characteristicHeaders(
+  columns: WorkspaceVariantCustomField[],
+): string[] {
+  const candidates = columns.map((def) => {
+    const label = def.label?.trim() || def.key;
+    return [
+      qualifyFieldName(def, def.displayName?.trim() || label),
+      qualifyFieldName(def, label),
+      `${qualifyFieldName(def, label)} (${def.key})`,
+    ];
+  });
+  const headers = candidates.map(([first]) => first);
+  // Same store names, or same names from before names had to be unique.
+  for (const fallback of [1, 2]) {
+    const counts = new Map<string, number>();
+    for (const h of headers) {
+      counts.set(h.toLowerCase(), (counts.get(h.toLowerCase()) ?? 0) + 1);
+    }
+    headers.forEach((h, i) => {
+      if (counts.get(h.toLowerCase())! > 1) {
+        headers[i] = candidates[i][fallback];
+      }
+    });
+  }
+  return headers;
 }
 
 function variantFieldValue(
@@ -154,7 +179,7 @@ export function buildProductExportCsv(
     "URL зображення варіанта",
     "Дата створення",
     "Дата оновлення",
-    ...charCols.map(characteristicHeader),
+    ...characteristicHeaders(charCols),
   ];
 
   const lines: string[] = [headers.map(escapeCsvField).join(";")];
@@ -299,7 +324,7 @@ export async function buildProductExportXlsx(
     "URL зображення варіанта",
     "Дата створення",
     "Дата оновлення",
-    ...charCols.map(characteristicHeader),
+    ...characteristicHeaders(charCols),
   ];
   variantsSheet.addRow(variantHeaders);
   styleHeaderRow(variantsSheet);

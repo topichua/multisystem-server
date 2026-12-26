@@ -2,6 +2,7 @@ import {
   buildCharacteristicColumns,
   buildProductExportCsv,
   buildProductExportXlsx,
+  characteristicHeaders,
   escapeCsvField,
 } from "./product-export-file.builder";
 import type { Product, ProductVariant } from "../database/entities";
@@ -35,6 +36,7 @@ function makeFieldDef(
     key: partial.key,
     label: partial.label,
     displayName: partial.displayName ?? partial.label,
+    group: partial.group ?? null,
     type: "text" as never,
     sortOrder: partial.sortOrder ?? partial.id,
     archivedAt: null,
@@ -380,5 +382,29 @@ describe("buildCharacteristicColumns", () => {
     });
     const cols = buildCharacteristicColumns([product], [a, b, unused]);
     expect(cols.map((c) => c.id)).toEqual([2, 1]);
+  });
+});
+
+describe("characteristicHeaders", () => {
+  const shoes = { id: 1, name: "Взуття" } as never;
+  const bags = { id: 2, name: "Сумки" } as never;
+
+  it("tells apart fields with one name in different groups", () => {
+    const headers = characteristicHeaders([
+      makeFieldDef({ id: 1, key: "a", label: "Розмір", group: shoes }),
+      makeFieldDef({ id: 2, key: "b", label: "Розмір", group: bags }),
+      makeFieldDef({ id: 3, key: "c", label: "Розмір" }),
+    ]);
+    expect(headers).toEqual(["Взуття:Розмір", "Сумки:Розмір", "Розмір"]);
+  });
+
+  it("falls back to the name, then to the key, for equal store names", () => {
+    const headers = characteristicHeaders([
+      makeFieldDef({ id: 1, key: "a", label: "Довжина", displayName: "Size" }),
+      makeFieldDef({ id: 2, key: "b", label: "Ширина", displayName: "Size" }),
+      makeFieldDef({ id: 3, key: "c", label: "Вага" }),
+      makeFieldDef({ id: 4, key: "d", label: "вага" }),
+    ]);
+    expect(headers).toEqual(["Довжина", "Ширина", "Вага (c)", "вага (d)"]);
   });
 });

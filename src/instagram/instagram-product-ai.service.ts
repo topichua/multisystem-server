@@ -27,6 +27,7 @@ import {
   buildProductFromInstagramUserText,
 } from "./prompts/product-from-instagram-media.prompt";
 import { VariantCustomFieldsService } from "../variant-custom-fields/variant-custom-fields.service";
+import { qualifyFieldName } from "../variant-custom-fields/variant-custom-fields.util";
 import { ProductAuthorizationService } from "../workspace-access/product-authorization.service";
 import { WorkspaceAccessContextService } from "../workspace-access/workspace-access-context.service";
 
@@ -220,7 +221,7 @@ export class InstagramProductAiService {
       await this.variantFields.listDefinitionsForWorkspace(workspaceId);
     const fieldCatalog = fieldDefs.map((field) => ({
       id: String(field.id),
-      name: field.label,
+      name: qualifyFieldName(field, field.label),
       key: field.key,
       type: field.type === undefined ? "text" : field.type,
       allowedOptions: (field.fieldOptions ?? []).map((option) => ({

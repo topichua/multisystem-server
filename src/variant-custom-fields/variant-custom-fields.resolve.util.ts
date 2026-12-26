@@ -6,6 +6,8 @@ export type VariantCustomFieldAttributeInput = {
     id?: number;
     name?: string;
     type?: VariantCustomFieldApiType;
+    /** Used with `name` only; empty → no group. */
+    groupId?: number | null;
   };
   value: string;
   order?: number;

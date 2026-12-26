@@ -105,8 +105,8 @@ export class InstallSystemFieldLibraryRequestDto {
     example: "shoes",
     description:
       "Category the user installed from (Одяг / Взуття / …). " +
-      "Sets system `label` to `{group.label}:{field.name}` (e.g. `Взуття:Розмір`) " +
-      "while `displayName` is `field.name` only (`Розмір`). Omit for featured installs.",
+      "The field goes to the workspace group with the same name, created if needed. " +
+      "Omit to use the field's own category. Fields shared by several categories (`color`) are installed without a group.",
   })
   @IsOptional()
   @IsString()
@@ -123,7 +123,7 @@ export class InstallSystemFieldLibraryResponseDto {
   @ApiPropertyOptional({
     nullable: true,
     description:
-      "Primary category key when the field belongs to a group; null for featured-only keys.",
+      "Library category whose workspace group the field was put in; null when installed without a group.",
     example: "shoes",
   })
   groupKey: string | null;
@@ -153,10 +153,12 @@ export class InstallSystemFieldLibraryGroupSkippedDto {
   workspaceFieldId: number;
 
   @ApiProperty({
-    example: "already_installed",
-    description: "Why this library field was not created.",
+    enum: ["already_installed", "name_taken"],
+    description:
+      "`already_installed`: the workspace has a field with this key. " +
+      "`name_taken`: the group already has another field with this name.",
   })
-  reason: "already_installed";
+  reason: "already_installed" | "name_taken";
 }
 
 export class InstallSystemFieldLibraryGroupResponseDto {

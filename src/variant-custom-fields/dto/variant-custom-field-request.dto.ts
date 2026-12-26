@@ -43,8 +43,7 @@ export class CreateVariantCustomFieldDto {
   @ApiPropertyOptional({
     example: "Розмір",
     description:
-      "Optional short UI name (e.g. `Розмір` when `label` is `Взуття:Розмір`). " +
-      "When omitted, left null — clients should use `label`.",
+      "Optional name for the online store. When omitted, left null — clients should use `label`.",
   })
   @IsOptional()
   @IsString()
@@ -81,6 +80,17 @@ export class CreateVariantCustomFieldDto {
   @IsInt()
   @Min(0)
   sortOrder?: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    description: "Group for the new field. Omit or null → no group.",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  groupId?: number | null;
 }
 
 export class UpdateVariantCustomFieldDto {
@@ -124,4 +134,16 @@ export class UpdateVariantCustomFieldDto {
   @IsInt()
   @Min(0)
   sortOrder?: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    description:
+      "Move the field to another group; null → no group. Omit to keep the current one.",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  groupId?: number | null;
 }

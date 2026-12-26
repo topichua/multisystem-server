@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { ProductStatus } from "../../database/entities/product-status.enum";
 import { VariantCustomFieldType } from "../../database/entities/variant-custom-field-type.enum";
+import { VariantCustomFieldGroupRefDto } from "../../variant-custom-fields/dto/variant-custom-field-group.dto";
 
 export class CatalogVariantCustomFieldDto {
   @ApiProperty()
@@ -17,6 +18,13 @@ export class CatalogVariantCustomFieldDto {
     description: "Optional short UI name; null → use `label`.",
   })
   displayName: string | null;
+
+  @ApiPropertyOptional({
+    type: VariantCustomFieldGroupRefDto,
+    nullable: true,
+    description: "Field group; null when the field has no group.",
+  })
+  group: VariantCustomFieldGroupRefDto | null;
 
   @ApiProperty({ enum: VariantCustomFieldType })
   type: VariantCustomFieldType;

@@ -12,6 +12,7 @@ import {
 import { User } from "./user.entity";
 import { VariantCustomFieldType } from "./variant-custom-field-type.enum";
 import { Workspace } from "./workspace.entity";
+import { WorkspaceVariantCustomFieldGroup } from "./workspace-variant-custom-field-group.entity";
 import { WorkspaceVariantCustomFieldOption } from "./workspace-variant-custom-field-option.entity";
 
 @Entity({ name: "workspace_variant_custom_field" })
@@ -23,6 +24,7 @@ import { WorkspaceVariantCustomFieldOption } from "./workspace-variant-custom-fi
   },
 )
 @Index("IDX_workspace_variant_custom_field_workspace_id", ["workspaceId"])
+@Index("IDX_workspace_variant_custom_field_group_id", ["groupId"])
 @Index("IDX_workspace_variant_custom_field_created_by_user_id", [
   "createdByUserId",
 ])
@@ -44,16 +46,25 @@ export class WorkspaceVariantCustomField {
   @Column({ type: "varchar", length: 64 })
   key: string;
 
+  @Column({ name: "group_id", type: "int", nullable: true })
+  groupId: number | null;
+
+  @ManyToOne(() => WorkspaceVariantCustomFieldGroup, {
+    onDelete: "NO ACTION",
+    nullable: true,
+  })
+  @JoinColumn({ name: "group_id" })
+  group: WorkspaceVariantCustomFieldGroup | null;
+
   /**
-   * System / full name (`{group.label}:{field.name}`, e.g. `Взуття:Розмір`).
-   * Prefer `displayName` for UI when set.
+   * Plain name (e.g. `Розмір`), unique within the group ignoring case and outer
+   * spaces. Checked in the service: older workspaces may already have duplicates.
    */
   @Column({ type: "varchar", length: 128 })
   label: string;
 
   /**
-   * Short UI name without category prefix (e.g. `Розмір`).
-   * Falls back to `label` when null.
+   * Optional name for the online store. Falls back to `label` when null.
    */
   @Column({
     name: "display_name",
