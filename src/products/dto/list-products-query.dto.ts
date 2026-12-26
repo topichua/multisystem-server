@@ -111,7 +111,7 @@ export class ListProductsQueryDto {
 
   @ApiPropertyOptional({
     description:
-      "Filter by categories: comma-separated ids (e.g. `1,2,3`) or repeated `categoryIds` query params. Only non-deleted categories in your workspace are accepted.",
+      "Filter by categories: comma-separated ids (e.g. `1,2,3`) or repeated `categoryIds` query params. Only non-deleted categories in your workspace are accepted. `-1` selects products without a category and can be combined with other ids.",
     example: "1,2,3",
   })
   @IsOptional()
@@ -138,9 +138,9 @@ export class ListProductsQueryDto {
     if (parts.length === 0) return undefined;
     return parts.join(",");
   })
-  @Matches(/^\d+(,\d+)*$/, {
+  @Matches(/^(-1|\d+)(,(-1|\d+))*$/, {
     message:
-      "categoryIds must be comma-separated positive integers (e.g. 1 or 1,2,3)",
+      "categoryIds must be comma-separated positive integers or -1 for products without a category (e.g. 1 or -1,2,3)",
   })
   categoryIds?: string;
 

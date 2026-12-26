@@ -47,6 +47,7 @@ import { ProductListSort } from "./dto/product-list-sort.enum";
 import type { UpdateProductDto } from "./dto/update-product.dto";
 import type { UpdateProductMediaDto } from "./dto/update-product-media.dto";
 import type { UpdateProductVariantDto } from "./dto/update-product-variant.dto";
+import { UNCATEGORIZED_CATEGORY_ID } from "../categories/categories.service";
 import { WorkspaceSettingsService } from "../workspace-settings/workspace-settings.service";
 import {
   assertNoDirectQuantityEdit,
@@ -420,9 +421,7 @@ export class ProductsService {
       );
     }
     this.applyStockQuantityRangeFilter(qb, "product", workspaceId, query);
-    if (categoryIdFilter?.length) {
-      qb.andWhere("p.categoryId IN (:...catIds)", { catIds: categoryIdFilter });
-    }
+    this.applyCategoryFilter(qb, categoryIdFilter);
     const minP = query.minPrice;
     const maxP = query.maxPrice;
     if (minP !== undefined && maxP !== undefined) {
@@ -2007,8 +2006,33 @@ export class ProductsService {
         query.categoryIds.split(",").map((s) => Number.parseInt(s.trim(), 10)),
       ),
     ];
-    await this.assertCategoriesInWorkspace(workspaceId, categoryIdFilter);
+    await this.assertCategoriesInWorkspace(
+      workspaceId,
+      categoryIdFilter.filter((id) => id !== UNCATEGORIZED_CATEGORY_ID),
+    );
     return categoryIdFilter;
+  }
+
+  /** `UNCATEGORIZED_CATEGORY_ID` stands for products without a category. */
+  private applyCategoryFilter(
+    qb: SelectQueryBuilder<Product> | SelectQueryBuilder<ProductVariant>,
+    categoryIdFilter: number[] | undefined,
+  ): void {
+    if (!categoryIdFilter?.length) {
+      return;
+    }
+    const catIds = categoryIdFilter.filter(
+      (id) => id !== UNCATEGORIZED_CATEGORY_ID,
+    );
+    if (catIds.length === categoryIdFilter.length) {
+      qb.andWhere("p.categoryId IN (:...catIds)", { catIds });
+    } else if (catIds.length === 0) {
+      qb.andWhere("p.categoryId IS NULL");
+    } else {
+      qb.andWhere("(p.categoryId IS NULL OR p.categoryId IN (:...catIds))", {
+        catIds,
+      });
+    }
   }
 
   private applyCatalogVariantFilters(
@@ -2115,9 +2139,7 @@ export class ProductsService {
       );
     }
     this.applyStockQuantityRangeFilter(qb, "variant", workspaceId, query);
-    if (categoryIdFilter != null && categoryIdFilter.length > 0) {
-      qb.andWhere("p.categoryId IN (:...catIds)", { catIds: categoryIdFilter });
-    }
+    this.applyCategoryFilter(qb, categoryIdFilter);
     const minP = query.minPrice;
     const maxP = query.maxPrice;
     if (minP !== undefined && maxP !== undefined) {

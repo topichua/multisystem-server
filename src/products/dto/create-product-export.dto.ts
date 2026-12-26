@@ -13,8 +13,10 @@ import {
   IsString,
   MaxLength,
   Min,
+  NotEquals,
   ValidateNested,
 } from "class-validator";
+import { UNCATEGORIZED_CATEGORY_ID } from "../../categories/categories.service";
 import { ProductStatus } from "../../database/entities/product-status.enum";
 import { ProductListByStatus } from "./product-list-by-status.enum";
 import { ProductListSort } from "./product-list-sort.enum";
@@ -55,11 +57,16 @@ export class ProductExportFiltersDto {
   @IsEnum(ProductStatus)
   status?: ProductStatus;
 
-  @ApiPropertyOptional({ type: [Number] })
+  @ApiPropertyOptional({
+    type: [Number],
+    description:
+      "Category ids. `-1` selects products without a category and can be combined with other ids.",
+  })
   @IsOptional()
   @IsArray()
   @IsInt({ each: true })
-  @Min(1, { each: true })
+  @Min(UNCATEGORIZED_CATEGORY_ID, { each: true })
+  @NotEquals(0, { each: true })
   categoryIds?: number[];
 
   @ApiPropertyOptional()
