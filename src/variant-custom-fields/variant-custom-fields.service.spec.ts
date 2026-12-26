@@ -410,6 +410,11 @@ describe("VariantCustomFieldsService library", () => {
       { key: "color", groupKey: "shoes" },
     );
     expect(field).toMatchObject({ label: "Колір", group: null });
+    const colors = field.options?.map((option) => option.label);
+    expect(new Set(colors).size).toBe(24);
+    expect(colors).toEqual(
+      expect.arrayContaining(["Чорний", "Рожевий", "Жовтий", "Блакитний"]),
+    );
     expect(groupKey).toBeNull();
     expect(groups()).toHaveLength(0);
   });
