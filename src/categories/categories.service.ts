@@ -443,43 +443,65 @@ export class CategoriesService {
     row.parentId = newParentId;
   }
 
-  async removeForOwner(ownerId: number, id: number): Promise<void> {
+  /**
+   * Soft-delete a category with its whole subtree. Products of every deleted
+   * category move to `targetCategoryId`, or become uncategorized when it is null.
+   */
+  async removeForOwner(
+    ownerId: number,
+    id: number,
+    targetCategoryId: number | null = null,
+  ): Promise<void> {
     if (id === UNCATEGORIZED_CATEGORY_ID) {
       throw new BadRequestException("Uncategorized category cannot be removed");
     }
     await this.productAuthz.requireCategoryManage(ownerId);
     const workspaceId =
       await this.workspaceContext.resolveWorkspaceIdForOwner(ownerId);
-    const row = await this.categoryRepo.findOne({
-      where: { id, workspaceId, deletedAt: IsNull() },
+
+    await this.categoryRepo.manager.transaction(async (em) => {
+      // Locked so that the target cannot be deleted by a parallel request.
+      const activeRows = await em.find(ProductCategory, {
+        where: { workspaceId, deletedAt: IsNull() },
+        select: { id: true, parentId: true },
+        order: { id: "ASC" },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!activeRows.some((row) => row.id === id)) {
+        throw new NotFoundException("Category not found");
+      }
+
+      const deleteIds = this.collectDescendantIds(activeRows, id);
+      if (targetCategoryId !== null) {
+        if (!activeRows.some((row) => row.id === targetCategoryId)) {
+          throw new BadRequestException(
+            "Target category is invalid or not in your workspace",
+          );
+        }
+        if (deleteIds.includes(targetCategoryId)) {
+          throw new BadRequestException(
+            "Cannot move products to a category that is being deleted",
+          );
+        }
+      }
+
+      await em
+        .createQueryBuilder()
+        .update(Product)
+        .set({ categoryId: targetCategoryId })
+        .where("workspace_id = :workspaceId", { workspaceId })
+        .andWhere("category_id IN (:...deleteIds)", { deleteIds })
+        .execute();
+
+      await em
+        .createQueryBuilder()
+        .update(ProductCategory)
+        .set({ deletedAt: new Date(), deletedByUserId: ownerId })
+        .where("workspace_id = :workspaceId", { workspaceId })
+        .andWhere("id IN (:...deleteIds)", { deleteIds })
+        .andWhere("deleted_at IS NULL")
+        .execute();
     });
-    if (!row) {
-      throw new NotFoundException("Category not found");
-    }
-
-    const allRows = await this.categoryRepo.find({
-      where: { workspaceId, deletedAt: IsNull() },
-      select: { id: true, parentId: true },
-    });
-    const deleteIds = this.collectDescendantIds(allRows, id);
-
-    await this.productRepo
-      .createQueryBuilder()
-      .update(Product)
-      .set({ categoryId: null })
-      .where("workspace_id = :workspaceId", { workspaceId })
-      .andWhere("category_id IN (:...deleteIds)", { deleteIds })
-      .execute();
-
-    const now = new Date();
-    await this.categoryRepo
-      .createQueryBuilder()
-      .update(ProductCategory)
-      .set({ deletedAt: now, deletedByUserId: ownerId })
-      .where("workspace_id = :workspaceId", { workspaceId })
-      .andWhere("id IN (:...deleteIds)", { deleteIds })
-      .andWhere("deleted_at IS NULL")
-      .execute();
   }
 
   /** Root id plus every descendant (depth-first via adjacency map). */

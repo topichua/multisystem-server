@@ -28,6 +28,7 @@ import {
   type CategoryTreeNodeDto,
 } from "./categories.service";
 import { CreateCategoryRequestDto } from "./dto/create-category-request.dto";
+import { DeleteCategoryRequestDto } from "./dto/delete-category-request.dto";
 import { ListCategoriesQueryDto } from "./dto/list-categories-query.dto";
 import { MoveCategoryRequestDto } from "./dto/move-category-request.dto";
 import { UpdateCategoryRequestDto } from "./dto/update-category-request.dto";
@@ -122,15 +123,20 @@ export class CategoriesController {
     summary: "Delete category",
     description:
       "Soft-deletes the category and all of its descendants (cascade). " +
-      "Products assigned to any deleted category get `categoryId: null` (uncategorized). " +
-      "Synthetic category `id: -1` (`Без категорії`) cannot be removed.",
+      "Pass `categoryId` in the optional body to move products of all deleted categories to that category. " +
+      "With `null` or without a body they become uncategorized (`categoryId: null`). " +
+      "The target must be an active category of the same workspace outside the deleted branch; " +
+      "otherwise the request fails with 400 and nothing changes. " +
+      "Synthetic category `id: -1` (`Без категорії`) cannot be removed or used as the target.",
   })
+  @ApiBody({ type: DeleteCategoryRequestDto, required: false })
   async remove(
     @Req() req: { user?: AuthUser },
     @Param("id", ParseIntPipe) id: number,
+    @Body() dto?: DeleteCategoryRequestDto,
   ): Promise<void> {
     const ownerId = this.requireNumericOwnerId(req);
-    await this.categories.removeForOwner(ownerId, id);
+    await this.categories.removeForOwner(ownerId, id, dto?.categoryId ?? null);
   }
 
   private requireNumericOwnerId(req: { user?: AuthUser }): number {
