@@ -3,6 +3,20 @@ import { IsOptional, IsString, Matches, MaxLength, MinLength } from "class-valid
 import { VariantCustomFieldType } from "../../database/entities/variant-custom-field-type.enum";
 import { VariantCustomFieldDefinitionDto } from "./variant-custom-field-definition.dto";
 
+export class SystemFieldLibraryOptionDto {
+  @ApiProperty({ example: "Червоний" })
+  label: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      "Color of the option (`#RRGGBB`). Only for known colors of a color field; otherwise null.",
+    example: "#D92027",
+  })
+  hex: string | null;
+}
+
 export class SystemFieldLibraryFieldDto {
   @ApiProperty({ example: "color" })
   key: string;
@@ -27,6 +41,12 @@ export class SystemFieldLibraryFieldDto {
 
   @ApiProperty({ type: [String], example: ["Чорний", "Білий"] })
   options: string[];
+
+  @ApiProperty({
+    type: [SystemFieldLibraryOptionDto],
+    description: "The same options, in the same order, with their colors.",
+  })
+  optionDetails: SystemFieldLibraryOptionDto[];
 
   @ApiPropertyOptional()
   description?: string;

@@ -72,6 +72,10 @@ function setup() {
         const values = find({ where }).map((row) => row[column] as number);
         return Promise.resolve(values.length ? Math.max(...values) : null);
       },
+      update: (id: number, value: object) => {
+        const row = rowsOf(entity).find((r) => r.id === id);
+        return Promise.resolve(row && Object.assign(row, value));
+      },
       remove: (value: Row) => {
         tables.set(
           entity,
@@ -445,5 +449,97 @@ describe("VariantCustomFieldsService library", () => {
     expect(bags.skipped).toMatchObject([
       { key: "color", reason: "already_installed" },
     ]);
+  });
+});
+
+describe("VariantCustomFieldsService colors", () => {
+  const hexes = (field: {
+    options?: { label: string; hex: string | null }[];
+  }) => Object.fromEntries((field.options ?? []).map((o) => [o.label, o.hex]));
+
+  it("installs `color` with 24 options and their colors", async () => {
+    const { service } = setup();
+    const { field } = await service.installSystemLibraryFieldForOwner(OWNER, {
+      key: "color",
+    });
+    const colors = hexes(field);
+    expect(Object.keys(colors)).toHaveLength(24);
+    expect(colors).toMatchObject({
+      Чорний: "#000000",
+      Рожевий: "#F48FB1",
+      "М'ятний": "#A5DCC7",
+    });
+    expect(Object.keys(colors).filter((name) => !colors[name])).toEqual([
+      "Різнокольоровий",
+    ]);
+  });
+
+  it("returns jewelry colors without changing that list", async () => {
+    const { service } = setup();
+    const { field } = await service.installSystemLibraryFieldForOwner(OWNER, {
+      key: "jewelry_color",
+    });
+    expect(hexes(field)).toEqual({
+      Золотий: "#D4AF37",
+      Сріблястий: "#C0C0C0",
+      Чорний: "#000000",
+      Білий: "#FFFFFF",
+      "Рожеве золото": "#B76E79",
+    });
+  });
+
+  it("finds colors by name in an own «Колір» field, on every option response", async () => {
+    const { service, create } = setup();
+    const field = await create("my_color", " колір ");
+    const red = await service.addOptionForOwner(OWNER, field.id, " чЕРВОНИЙ ");
+    const own = await service.addOptionForOwner(OWNER, field.id, "Лосось");
+    expect(red.hex).toBe("#D92027");
+    expect(own.hex).toBeNull();
+    // Adding a name that exists returns the existing option.
+    expect(
+      await service.addOptionForOwner(OWNER, field.id, "Червоний"),
+    ).toEqual(red);
+
+    const archived = await service.archiveOptionForOwner(
+      OWNER,
+      field.id,
+      red.id,
+    );
+    expect(archived.hex).toBe("#D92027");
+    expect(archived.archivedAt).not.toBeNull();
+    expect(
+      await service.unarchiveOptionForOwner(OWNER, field.id, red.id),
+    ).toEqual(red);
+    expect(
+      await service.updateOptionForOwner(OWNER, field.id, own.id, "Синій"),
+    ).toMatchObject({ id: own.id, hex: "#1E5BC6" });
+
+    const { items } = await service.listForOwner(OWNER);
+    expect(hexes(items[0])).toEqual({ чЕРВОНИЙ: "#D92027", Синій: "#1E5BC6" });
+  });
+
+  it("never returns a color for other fields", async () => {
+    const { service, create } = setup();
+    const field = await create("material", "Матеріал");
+    const option = await service.addOptionForOwner(OWNER, field.id, "Чорний");
+    expect(option.hex).toBeNull();
+    const { items } = await service.listForOwner(OWNER);
+    expect(hexes(items[0])).toEqual({ Чорний: null });
+  });
+
+  it("keeps library options as names and adds the colors beside them", async () => {
+    const { service } = setup();
+    const { featured, groups } = await service.listSystemLibraryForOwner(OWNER);
+    const [color] = featured;
+    expect(color.options).toHaveLength(24);
+    expect(color.optionDetails.map((o) => o.label)).toEqual(color.options);
+    expect(color.optionDetails[1]).toEqual({ label: "Білий", hex: "#FFFFFF" });
+
+    const others = groups
+      .flatMap((g) => g.fields)
+      .filter((f) => !["color", "jewelry_color"].includes(f.key));
+    expect(others.flatMap((f) => f.optionDetails).some((o) => o.hex)).toBe(
+      false,
+    );
   });
 });

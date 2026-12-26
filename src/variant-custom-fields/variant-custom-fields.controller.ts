@@ -278,13 +278,11 @@ export class VariantCustomFieldsController {
     @Param("id", ParseIntPipe) id: number,
     @Body() dto: VariantCustomFieldOptionRequestDto,
   ): Promise<VariantCustomFieldOptionDto> {
-    return this.fields
-      .addOptionForOwner(this.requireOwnerId(req), id, dto.label)
-      .then((r) => ({
-        id: r.id,
-        label: r.label,
-        archivedAt: r.archivedAt?.toISOString() ?? null,
-      }));
+    return this.fields.addOptionForOwner(
+      this.requireOwnerId(req),
+      id,
+      dto.label,
+    );
   }
 
   @Put(":id/option/:optionId")
@@ -295,13 +293,12 @@ export class VariantCustomFieldsController {
     @Param("optionId", ParseIntPipe) optionId: number,
     @Body() dto: VariantCustomFieldOptionRequestDto,
   ): Promise<VariantCustomFieldOptionDto> {
-    return this.fields
-      .updateOptionForOwner(this.requireOwnerId(req), id, optionId, dto.label)
-      .then((r) => ({
-        id: r.id,
-        label: r.label,
-        archivedAt: r.archivedAt?.toISOString() ?? null,
-      }));
+    return this.fields.updateOptionForOwner(
+      this.requireOwnerId(req),
+      id,
+      optionId,
+      dto.label,
+    );
   }
 
   @Post(":id/option/:optionId/archive")

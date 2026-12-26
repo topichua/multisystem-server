@@ -34,32 +34,55 @@ export type SystemFieldLibraryGroupDef = {
   fieldKeys: string[];
 };
 
-const COLOR_OPTIONS = [
-  "Чорний",
-  "Білий",
-  "Молочний",
-  "Сірий",
-  "Графітовий",
-  "Бежевий",
-  "Кавовий",
-  "Коричневий",
-  "Хакі",
-  "Червоний",
-  "Бордовий",
-  "Рожевий",
-  "Пудровий",
-  "Помаранчевий",
-  "Жовтий",
-  "Гірчичний",
-  "Синій",
-  "Темно-синій",
-  "Блакитний",
-  "Зелений",
-  "М'ятний",
-  "Фіолетовий",
-  "Срібний",
-  "Різнокольоровий",
+export type ColorOption = { label: string; hex: string | null };
+
+const COLORS: ColorOption[] = [
+  { label: "Чорний", hex: "#000000" },
+  { label: "Білий", hex: "#FFFFFF" },
+  { label: "Молочний", hex: "#FBF5E6" },
+  { label: "Сірий", hex: "#8C8C8C" },
+  { label: "Графітовий", hex: "#3A3D42" },
+  { label: "Бежевий", hex: "#D9C3A5" },
+  { label: "Кавовий", hex: "#8B6B4E" },
+  { label: "Коричневий", hex: "#6B4226" },
+  { label: "Хакі", hex: "#78795A" },
+  { label: "Червоний", hex: "#D92027" },
+  { label: "Бордовий", hex: "#7A1428" },
+  { label: "Рожевий", hex: "#F48FB1" },
+  { label: "Пудровий", hex: "#E8C4C0" },
+  { label: "Помаранчевий", hex: "#F57C00" },
+  { label: "Жовтий", hex: "#FBD02D" },
+  { label: "Гірчичний", hex: "#C99A2E" },
+  { label: "Синій", hex: "#1E5BC6" },
+  { label: "Темно-синій", hex: "#14264D" },
+  { label: "Блакитний", hex: "#7EC4EA" },
+  { label: "Зелений", hex: "#2E8B45" },
+  { label: "М'ятний", hex: "#A5DCC7" },
+  { label: "Фіолетовий", hex: "#7B3FA0" },
+  { label: "Срібний", hex: "#C0C0C0" },
+  { label: "Різнокольоровий", hex: null },
 ];
+
+/** Colors offered only by `jewelry_color`. */
+const JEWELRY_COLORS: ColorOption[] = [
+  { label: "Золотий", hex: "#D4AF37" },
+  { label: "Сріблястий", hex: "#C0C0C0" },
+  { label: "Рожеве золото", hex: "#B76E79" },
+];
+
+const COLOR_OPTIONS = COLORS.map((color) => color.label);
+
+const COLOR_FIELD_KEYS = new Set(["color", "jewelry_color"]);
+const COLOR_FIELD_LABEL = "колір";
+
+const normalizeName = (value: string) => value.trim().toLowerCase();
+
+const HEX_BY_COLOR_NAME = new Map(
+  [...COLORS, ...JEWELRY_COLORS].map((color) => [
+    normalizeName(color.label),
+    color.hex,
+  ]),
+);
 
 const CLOTHING_SIZE_OPTIONS = ["XS", "S", "M", "L", "XL", "XXL"];
 
@@ -425,6 +448,29 @@ export const SYSTEM_FIELD_LIBRARY_GROUPS: SystemFieldLibraryGroupDef[] = [
     ],
   },
 ];
+
+/** Library color fields, and list fields the workspace itself named «Колір». */
+export function isColorField(field: {
+  key: string;
+  label: string;
+  type: VariantCustomFieldType;
+}): boolean {
+  return (
+    field.type === VariantCustomFieldType.options &&
+    (COLOR_FIELD_KEYS.has(field.key) ||
+      normalizeName(field.label) === COLOR_FIELD_LABEL)
+  );
+}
+
+/** Color of an option, found by its name; null for unknown colors and other fields. */
+export function resolveOptionHex(
+  field: Parameters<typeof isColorField>[0],
+  optionLabel: string,
+): string | null {
+  return isColorField(field)
+    ? (HEX_BY_COLOR_NAME.get(normalizeName(optionLabel)) ?? null)
+    : null;
+}
 
 export function typeDisplayLabel(type: VariantCustomFieldType): string {
   return type === VariantCustomFieldType.options ? "список" : "текст";

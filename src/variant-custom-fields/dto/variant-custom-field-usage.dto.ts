@@ -9,6 +9,15 @@ export class VariantCustomFieldOptionUsageDto {
   @ApiProperty()
   label: string;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      "Color of the option (`#RRGGBB`). Only for known colors of a color field; otherwise null.",
+    example: "#D92027",
+  })
+  hex: string | null;
+
   @ApiPropertyOptional({
     nullable: true,
     description: "ISO timestamp when archived; null if active",

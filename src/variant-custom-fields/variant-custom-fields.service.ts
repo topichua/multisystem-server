@@ -41,6 +41,7 @@ import {
   findSystemFieldLibraryEntry,
   findSystemFieldLibraryGroupForKey,
   resolveLibraryEntries,
+  resolveOptionHex,
   SYSTEM_FIELD_LIBRARY_FEATURED_KEYS,
   SYSTEM_FIELD_LIBRARY_GROUPS,
   type SystemFieldLibraryEntry,
@@ -134,6 +135,10 @@ export class VariantCustomFieldsService {
         type: field.type,
         typeLabel,
         options: field.options,
+        optionDetails: field.options.map((label) => ({
+          label,
+          hex: resolveOptionHex(field, label),
+        })),
         ...(field.description ? { description: field.description } : {}),
         sortOrder: field.sortOrder,
         alreadyInstalled: workspaceFieldId != null,
@@ -518,13 +523,17 @@ export class VariantCustomFieldsService {
     fieldId: number,
     optionId: number,
   ): Promise<VariantCustomFieldOptionDto> {
-    const option = await this.requireOwnedOption(ownerId, fieldId, optionId);
+    const { field, option } = await this.requireOwnedOption(
+      ownerId,
+      fieldId,
+      optionId,
+    );
     if (option.archivedAt == null) {
       option.archivedAt = new Date();
       await this.optionRepo.save(option);
       await this.touchFieldEditor(fieldId, ownerId);
     }
-    return this.toOptionDto(option);
+    return this.toOptionDto(option, field);
   }
 
   async unarchiveOptionForOwner(
@@ -538,20 +547,24 @@ export class VariantCustomFieldsService {
         "Cannot unarchive an option while its field is archived; unarchive the field first",
       );
     }
-    const option = await this.requireOwnedOption(ownerId, fieldId, optionId);
+    const { option } = await this.requireOwnedOption(
+      ownerId,
+      fieldId,
+      optionId,
+    );
     if (option.archivedAt != null) {
       option.archivedAt = null;
       await this.optionRepo.save(option);
       await this.touchFieldEditor(fieldId, ownerId);
     }
-    return this.toOptionDto(option);
+    return this.toOptionDto(option, field);
   }
 
   async addOptionForOwner(
     ownerId: number,
     fieldId: number,
     label: string,
-  ): Promise<WorkspaceVariantCustomFieldOption> {
+  ): Promise<VariantCustomFieldOptionDto> {
     const field = await this.requireOwnedField(ownerId, fieldId);
     if (field.archivedAt != null) {
       throw new BadRequestException("Cannot add options to an archived field");
@@ -571,7 +584,7 @@ export class VariantCustomFieldsService {
           "An archived option with this label exists; unarchive it instead",
         );
       }
-      return existing;
+      return this.toOptionDto(existing, field);
     }
 
     await this.productAuthz.requireCharacteristicsManage(
@@ -588,7 +601,7 @@ export class VariantCustomFieldsService {
       }),
     );
     await this.touchFieldEditor(field.id, ownerId);
-    return saved;
+    return this.toOptionDto(saved, field);
   }
 
   async updateOptionForOwner(
@@ -596,7 +609,7 @@ export class VariantCustomFieldsService {
     fieldId: number,
     optionId: number,
     label: string,
-  ): Promise<WorkspaceVariantCustomFieldOption> {
+  ): Promise<VariantCustomFieldOptionDto> {
     const field = await this.requireOwnedField(ownerId, fieldId);
     await this.productAuthz.requireCharacteristicsManage(
       ownerId,
@@ -629,7 +642,7 @@ export class VariantCustomFieldsService {
     option.label = label.trim();
     const saved = await this.optionRepo.save(option);
     await this.touchFieldEditor(field.id, ownerId);
-    return saved;
+    return this.toOptionDto(saved, field);
   }
 
   async deleteOptionForOwner(
@@ -708,6 +721,7 @@ export class VariantCustomFieldsService {
         return {
           optionId: option.id,
           label: option.label,
+          hex: resolveOptionHex(field, option.label),
           archivedAt: option.archivedAt?.toISOString() ?? null,
           productCount: counts.productCount,
           productVariantCount: counts.productVariantCount,
@@ -1508,7 +1522,10 @@ export class VariantCustomFieldsService {
     ownerId: number,
     fieldId: number,
     optionId: number,
-  ): Promise<WorkspaceVariantCustomFieldOption> {
+  ): Promise<{
+    field: WorkspaceVariantCustomField;
+    option: WorkspaceVariantCustomFieldOption;
+  }> {
     const field = await this.requireOwnedField(ownerId, fieldId);
     await this.productAuthz.requireCharacteristicsManage(
       ownerId,
@@ -1522,7 +1539,7 @@ export class VariantCustomFieldsService {
     if (!option || option.fieldId !== field.id) {
       throw new NotFoundException("Option not found for this field");
     }
-    return option;
+    return { field, option };
   }
 
   private validateOptionsForType(
@@ -1543,10 +1560,12 @@ export class VariantCustomFieldsService {
 
   private toOptionDto(
     option: WorkspaceVariantCustomFieldOption,
+    field: WorkspaceVariantCustomField,
   ): VariantCustomFieldOptionDto {
     return {
       id: option.id,
       label: option.label,
+      hex: resolveOptionHex(field, option.label),
       archivedAt: option.archivedAt?.toISOString() ?? null,
     };
   }
@@ -1556,7 +1575,7 @@ export class VariantCustomFieldsService {
   ): VariantCustomFieldDefinitionDto {
     const options = [...(row.fieldOptions ?? [])]
       .sort((a, b) => a.id - b.id)
-      .map((o) => this.toOptionDto(o));
+      .map((o) => this.toOptionDto(o, row));
     return {
       id: row.id,
       key: row.key,
